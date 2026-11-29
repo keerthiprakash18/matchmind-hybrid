@@ -75,3 +75,9 @@ test('never manufacture a coaching claim from absent output',()=>{
   assert.match(sections[0].blocks[0].text,/No readable report content/);
   assert.doesNotMatch(JSON.stringify(sections),/minute 21|recovery on the right/);
 });
+
+test('prototype property names are preserved as unknown model text',()=>{
+  const report=structureCoachingReport('__proto__\nconstructor: Review the actual notes.');
+  assert.equal(report[0].key,'analysis');
+  assert.deepEqual(report[0].blocks.map(b=>b.text),['__proto__','constructor: Review the actual notes.']);
+});

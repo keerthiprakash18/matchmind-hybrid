@@ -19,3 +19,10 @@ test('handles repeated references and does not claim semantic verification',()=>
  assert.equal(evidence.linkedEventCount,2);
  assert.deepEqual(evidence.unloggedMinutes,[33]);
 });
+
+test('formations and player counts cannot inflate timestamp coverage',()=>{
+ const result=analyzeEvidence('Press at 8 players and defend at 4-4-2. A recovery at the 21st minute; minute 121 was not logged.',notes);
+ assert.deepEqual(result.citedMinutes,[21]);
+ assert.deepEqual(result.unloggedMinutes,[121]);
+ assert.equal(result.linkedEventCount,1);
+});

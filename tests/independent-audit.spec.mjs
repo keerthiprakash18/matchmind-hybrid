@@ -1,3 +1,4 @@
+import { openWorkspace } from './workspace.mjs';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { mkdirSync } from 'node:fs';
@@ -7,7 +8,7 @@ test.use({baseURL});
 const production=baseURL.startsWith('https://');
 
 test('AUDIT: actual live headers and public page/asset footprint', async ({page})=>{
-  const response=await page.goto('/');
+  const response=await openWorkspace(page);
   expect(response?.ok()).toBeTruthy();
   await expect(page.getByRole('heading',{name:/Better decisions/i})).toBeVisible();
   const h=response.headers();
@@ -36,7 +37,7 @@ test('AUDIT: actual live headers and public page/asset footprint', async ({page}
 test('AUDIT: no uncaught browser exceptions and standard error state without model invocation',async({page})=>{
   const jsErrors=[];
   page.on('pageerror',e=>jsErrors.push(e.message));
-  await page.goto('/');
+  await openWorkspace(page);
   await page.getByRole('button',{name:'Explore the demo'}).click();
   await page.getByRole('button',{name:'Save session'}).click();
   await page.getByRole('button',{name:'Export session'}).click();
@@ -45,7 +46,7 @@ test('AUDIT: no uncaught browser exceptions and standard error state without mod
 });
 
 test('AUDIT: hostile notes are escaped in the DOM and guarded for spreadsheet export',async({page})=>{
-  await page.goto('/');
+  await openWorkspace(page);
   const malicious='<img src=x onerror=window.MATCHMIND_XSS_AUDIT=1>';
   await page.getByPlaceholder('e.g. Left side exposed during transition...').fill(malicious);
   await page.getByRole('button',{name:'Log observation'}).click();
@@ -63,7 +64,7 @@ test('AUDIT: hostile notes are escaped in the DOM and guarded for spreadsheet ex
 });
 
 test('AUDIT: invalid portable JSON is rejected with original notes preserved',async({page})=>{
-  await page.goto('/');
+  await openWorkspace(page);
   const fixture={schemaVersion:2,home:'Attack FC',away:'Other',events:[
     {id:'bad/../../id',minute:4,team:'Us',type:'Shot',note:'malicious'}
   ]};
@@ -80,7 +81,8 @@ test('AUDIT: invalid portable JSON is rejected with original notes preserved',as
 });
 
 test('AUDIT: keyboard accessible edit form and consent revocation after evidence edits',async({page})=>{
-  await page.goto('/');
+  await openWorkspace(page);
+  await expect(page.getByRole('link',{name:'Skip to match workspace'})).toBeAttached();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link',{name:'Skip to match workspace'})).toBeFocused();
   await page.getByRole('button',{name:'Edit event at minute 8'}).click();
@@ -96,7 +98,7 @@ test('AUDIT: keyboard accessible edit form and consent revocation after evidence
 });
 
 test('AUDIT: 50-observation cap cannot be bypassed through the form',async({page})=>{
-  await page.goto('/');
+  await openWorkspace(page);
   const field=page.getByPlaceholder('e.g. Left side exposed during transition...');
   for(let i=0;i<44;i++){
     await field.fill('Recorded event '+i);
@@ -107,11 +109,11 @@ test('AUDIT: 50-observation cap cannot be bypassed through the form',async({page
   await expect(page.locator('.counter')).toHaveText('50/50');
 });
 
-test('AUDIT: responsive and WCAG scans at every breakpoint, report ALL findings',async({page})=>{
+test('AUDIT: responsive and WCAG scans at every breakpoint, report ALL findings',async({page},testInfo)=>{
   const all=[];
   for(const width of [320,360,390,570,768,1024,1440]){
     await page.setViewportSize({width,height:850});
-    await page.goto('/');
+    await openWorkspace(page);
     const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
     if(overflow>2) all.push({width,kind:'horizontal-overflow',pixels:overflow});
     const scan=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
@@ -120,7 +122,7 @@ test('AUDIT: responsive and WCAG scans at every breakpoint, report ALL findings'
     for(const f of failures)all.push({width,...f});
     if(width===320 || width===390 || width===1440){
       mkdirSync('artifacts/audit',{recursive:true});
-      await page.screenshot({path:'artifacts/audit/'+(production?'prod':'local')+'-'+width+'.png',fullPage:true});
+      await page.screenshot({path:'artifacts/audit/'+(production?'prod':'local')+'-'+testInfo.project.name+'-'+width+'.png',fullPage:true});
     }
   }
   expect(all,'Independent WCAG/reflow findings across all widths').toEqual([]);
@@ -137,7 +139,7 @@ test('AUDIT: live Firebase model output, evidence controls, exports and report a
       });
     });
   });
-  await page.goto('/');
+  await openWorkspace(page);
   const studio=page.locator('#ai-studio');
   await studio.getByRole('button',{name:/^Hybrid Device first, cloud fallback$/i}).click();
   await studio.getByRole('checkbox',{name:/may use cloud inference/i}).check();
@@ -182,7 +184,7 @@ test('AUDIT: live Firebase model output, evidence controls, exports and report a
 
 
 test('AUDIT: empty time periods must have zero-height bars', async ({page})=>{
-  await page.goto('/');
+  await openWorkspace(page);
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Start blank match'}).click();
   await expect(page.locator('.dist-count')).toHaveText(['0','0','0','0']);

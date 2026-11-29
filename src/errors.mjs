@@ -1,6 +1,9 @@
 /** Safe, actionable inference errors; never surface raw URLs, keys, tokens or prompts. */
 export function friendlyInferenceError(error, environment = 'development') {
   const text = error instanceof Error ? error.message : String(error ?? '');
+  if (error?.name === 'TimeoutError' || /timed? ?out|timeout/i.test(text)) return 'Analysis timed out. Device setup may take longer on first use. Check the model download or connection, then retry.';
+  if (error?.name === 'AbortError') return 'Analysis stopped. Notes already sent to the cloud cannot be recalled.';
+  if (/Connect your own Firebase project/i.test(text)) return 'AI setup is required. Follow the Firebase and App Check configuration instructions in the README; the local notebook and exports are ready to use.';
   if (/app check|attestation|appcheck|recaptcha/i.test(text)) {
     if (environment === 'production') return 'App Check authorization failed. Check reCAPTCHA Enterprise allowed domains and the matching Firebase App Check site key; the published app must not use debug tokens.';
     return 'App Check authorization failed in local development. Verify the locally registered debug token for this Firebase Web App; never share debug credentials.';

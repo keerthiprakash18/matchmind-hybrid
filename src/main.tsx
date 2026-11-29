@@ -15,6 +15,7 @@ import { recordInferenceRun } from './inferenceHistory.mjs';
 import { structureCoachingReport, groupReportBlocks } from './reportFormat.mjs';
 import { analyzeEvidence } from './evidence.mjs';
 import { deriveSignals } from './signals.mjs';
+import { ANALYSIS_TIMEOUT_MS } from './inferenceRequest.mjs';
 import './style.css';
 
 type Team = 'Us' | 'Opponent';
@@ -54,6 +55,8 @@ function App() {
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
   const [exportStatus, setExportStatus] = useState('');
   const generationVersion = useRef(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const [activeSection, setActiveSection] = useState(window.location.hash.slice(1) || 'overview');
   const [newEvent, setNewEvent] = useState(defaults);
   const [searchQuery, setSearchQuery] = useState('');
   const [teamFilter, setTeamFilter] = useState<'All' | Team>('All');
@@ -80,6 +83,16 @@ function App() {
   const reportSections = useMemo(() => structureCoachingReport(output), [output]);
   const signals = useMemo(() => deriveSignals(events), [events]);
   const lastLoggedMinute = events.length ? Math.max(...events.map(e=>e.minute)) : null;
+  const isDemoMatch = home === 'Eastport FC' && away === 'Northbridge' &&
+    JSON.stringify(events) === JSON.stringify(initialEvents);
+  useEffect(() => {
+    const updateSection = () => setActiveSection(window.location.hash.slice(1) || 'overview');
+    window.addEventListener('hashchange', updateSection);
+    return () => { window.removeEventListener('hashchange', updateSection); activeRequest.current?.abort(); };
+  }, []);
+  useEffect(() => {
+    if (editingId) document.getElementById('edit-observation-note')?.focus();
+  }, [editingId]);
   useEffect(() => {
     let active = true;
     (async () => {
@@ -102,10 +115,12 @@ function App() {
 
   const invalidateResult = (revokeCloudConsent = true) => {
     generationVersion.current += 1;
+    activeRequest.current?.abort();
+    activeRequest.current = null;
     // Consent is specific to the observations in the current request.
     // Editing or replacing notes must require a fresh explicit acknowledgement.
     if (revokeCloudConsent) {setPrivacyAcknowledged(false);setRunHistory([]);}
-    setOutput(''); setSource(''); setState('idle'); setError(''); setProgress(null);setDurationMs(null);setRequestedMode(null);
+    setOutput(''); setSource(''); setState('idle'); setError(''); setProgress(null);setDurationMs(null);setRequestedMode(null);setExportStatus('');
   };
   const saveSession = () => {
     try {
@@ -121,7 +136,9 @@ function App() {
       const saved=sessionStorage.getItem(SESSION_KEY);
       if(!saved){setSessionStatus('No saved session found in this tab');return;}
       const session=validateSession(JSON.parse(saved));
+      if (!window.confirm('Restore the saved session? Current notes and unsubmitted drafts will be replaced.')) return;
       setHome(session.home);setAway(session.away);
+      setNewEvent({...defaults});
       setEvents(session.events as GameEvent[]);setLastDeleted(null);setEditingId(null);setEditDraft(null);resetNotebookFilters();invalidateResult();
       setSessionStatus('Saved session restored');
     } catch {setSessionStatus('Saved session invalid — current events preserved');}
@@ -158,6 +175,7 @@ function App() {
     try { sessionStorage.removeItem(SESSION_KEY); }
     catch { storageCleared = false; }
     setEvents([]);setLastDeleted(null);setEditingId(null);setEditDraft(null);resetNotebookFilters();invalidateResult();
+    setNewEvent({...defaults});
     setSessionStatus(storageCleared ? 'Notes and saved session cleared' : 'Notes cleared from the screen, but saved browser storage could not be removed. Check browser settings.');
   };
   const downloadText = (filename:string,body:string,mime:string) => {
@@ -183,6 +201,7 @@ function App() {
       const session=importSessionJson(await file.text());
       if (!window.confirm('Replace current unsaved notes with the imported session? Saved tab data will remain unchanged.')) return;
       setHome(session.home);setAway(session.away);setEvents(session.events as GameEvent[]);
+      setNewEvent({...defaults});
       setEditingId(null);setEditDraft(null);setLastDeleted(null);resetNotebookFilters();
       invalidateResult();
       setSessionStatus('Imported '+session.events.length+' validated observations · No upload');
@@ -200,6 +219,9 @@ function App() {
     setEditingId(event.id);
     setEditDraft({minute:event.minute,team:event.team,type:event.type,note:event.note});
   };
+  const returnToEditButton = (id:string) => {
+    window.requestAnimationFrame(() => document.getElementById('edit-event-'+id)?.focus());
+  };
   const saveObservationEdit = () => {
     if (!editingId || !editDraft || !validDraft(editDraft)) {
       setSessionStatus('Could not update: enter a whole minute from 0–120, valid event and description.');
@@ -207,6 +229,7 @@ function App() {
     }
     const updated:GameEvent = {id:editingId,minute:editDraft.minute,team:editDraft.team,type:editDraft.type,note:editDraft.note.trim().slice(0,240)};
     setEvents(prev=>prev.map(event=>event.id===editingId?updated:event).sort((a,b)=>a.minute-b.minute));
+    returnToEditButton(editingId);
     setEditingId(null);setEditDraft(null);setLastDeleted(null);
     invalidateResult();
     setSessionStatus('Observation corrected · Previous AI output cleared');
@@ -254,15 +277,20 @@ function App() {
     setLastDeleted(null);setEditingId(null);setEditDraft(null);resetNotebookFilters();
     setNewEvent((prev) => ({ ...prev, note: '', minute: Math.min(prev.minute + 1, 120) }));
     invalidateResult();
+    setSessionStatus('Observation logged · Not saved');
   };
 
   const analyze = async () => {
+    if (activeRequest.current || !events.length) return;
     if (mode !== 'local' && !privacyAcknowledged) {
       setError('Confirm that you understand cloud inference may transmit these observations before generating a report.');
       setState('error');
       return;
     }
     const version=++generationVersion.current;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(new DOMException('Analysis timed out', 'TimeoutError')), ANALYSIS_TIMEOUT_MS);
     const startedAt=performance.now();
     const submittedMode=mode;
     setRequestedMode(submittedMode);setDurationMs(null);
@@ -271,7 +299,7 @@ function App() {
       const prompt=buildPrompt(events,goal);
       const result=await generateAnalysis(prompt,mode,(fraction)=>{
         if(generationVersion.current===version)setProgress(Math.round(Math.min(1,Math.max(0,fraction))*100));
-      });
+      },controller.signal);
       if(generationVersion.current!==version)return;
       const elapsed = performance.now()-startedAt;
       const coverage=analyzeEvidence(result.text,events);
@@ -285,26 +313,29 @@ function App() {
       if(generationVersion.current!==version)return;
       setDurationMs(performance.now()-startedAt);
       setError(friendlyInferenceError(error, import.meta.env.PROD ? 'production' : 'development'));setState('error');
+    } finally {
+      window.clearTimeout(timeout);
+      if (activeRequest.current === controller) activeRequest.current = null;
     }
   };
 
   return (
     <div className="app-shell">
-      <a className="skip-link" href="#main-content">Skip to match workspace</a>
+      <a className="skip-link" tabIndex={0} href="#main-content">Skip to match workspace</a>
       <aside className="sidebar">
         <div className="brand"><div className="brand-icon"><Activity size={22} strokeWidth={2.7} /></div><div><strong>MATCHMIND</strong><small>HYBRID INTELLIGENCE</small></div></div>
         <p className="sidebar-caption">WORKSPACE</p>
         <nav className="nav-list" aria-label="Primary navigation">
-          <a className="nav-item active" href="#overview"><BarChart3 size={18}/> Match overview</a>
-          <a className="nav-item" href="#notebook"><FileText size={18}/> Live notebook</a>
-          <a className="nav-item" href="#ai-studio"><Sparkles size={18}/> AI studio <span className="nav-new">NEW</span></a>
-          <a className="nav-item" href="#how-it-works"><Compass size={18}/> How it works</a>
+          <a className="nav-item" aria-current={activeSection==='overview'?'location':undefined} href="#overview"><BarChart3 size={18}/> Match overview</a>
+          <a className="nav-item" aria-current={activeSection==='notebook'?'location':undefined} href="#notebook"><FileText size={18}/> Live notebook</a>
+          <a className="nav-item" aria-current={activeSection==='ai-studio'?'location':undefined} href="#ai-studio"><Sparkles size={18}/> AI studio <span className="nav-new">NEW</span></a>
+          <a className="nav-item" aria-current={activeSection==='how-it-works'?'location':undefined} href="#how-it-works"><Compass size={18}/> How it works</a>
         </nav>
         <div className="sidebar-footer"><div className="private-card"><LockKeyhole size={19}/><strong>Designed for privacy</strong><p>Observations remain in this tab unless you explicitly save a tab session. Cloud analysis sends the notes to Firebase AI Logic. No database is connected.</p></div><span>PROJECT 01 · #BuildHybridAI 2026</span></div>
       </aside>
 
       <main id="main-content" tabIndex={-1}>
-        <header className="topbar"><a className="mobile-brand" href="#overview"><Activity size={17}/> MATCHMIND</a><div className="breadcrumb">Workspace <span>/</span> Match intelligence</div><div className="top-right"><span className="status-dot" aria-hidden="true"/> Demonstration workspace <span className="avatar">MM</span></div></header>
+        <header className="topbar"><a className="mobile-brand" href="#overview"><Activity size={17}/> MATCHMIND</a><div className="breadcrumb">Workspace <span>/</span> Match intelligence</div><div className="top-right"><span className="status-dot" aria-hidden="true"/> {isDemoMatch ? 'Demonstration workspace' : 'Coaching workspace'} <span className="avatar">MM</span></div></header>
         <div className="content">
           <section className="hero" id="overview"><div className="eyebrow"><span className="eyebrow-line"/> THE NEW PLAYBOOK</div><div className="hero-row"><div><h1>Better decisions.<br/><em>Every match.</em></h1><p>Log what you see. Find the patterns that matter. Get tactical clarity with AI that prefers to run on your device.</p>
             <div className="hero-actions">
@@ -314,8 +345,8 @@ function App() {
             <span className="hero-no-login"><ShieldCheck size={15}/> No login required · Fictional data ready to try</span>
           </div><div className="hero-badge"><span>01 / 03</span><strong>Observe.<br/>Understand.<br/>Adapt.</strong><span className="badge-bottom">BUILT FOR THE TOUCHLINE <ArrowRight size={15}/></span></div></div></section>
 
-          <div className="section-label"><div><span className="label-index">01</span><h2>Match dashboard</h2></div><div className="tag">SYNTHETIC DEMO DATA</div></div>
-          <div className="match-card"><div className="match-meta"><span>FRIENDLY / DEMO MATCH</span><span>{lastLoggedMinute === null ? 'NO OBSERVATIONS YET' : 'LAST RECORDED EVENT · '+lastLoggedMinute+'′'}</span></div><div className="match-line"><div><span className="team-monogram blue">{home.trim().slice(0,1).toUpperCase()||'H'}</span><input className="team-name-input" aria-label="Our team name" maxLength={42} value={home} onChange={e=>{setHome(e.target.value);invalidateResult();}}/></div><div className="vs">VS<span>NO SCORE TRACKED</span></div><div className="right-team"><span className="team-monogram ink">{away.trim().slice(0,1).toUpperCase()||'A'}</span><input className="team-name-input away-team-input" aria-label="Opponent team name" maxLength={42} value={away} onChange={e=>{setAway(e.target.value);invalidateResult();}}/></div></div><p className="match-notice"><ShieldCheck size={15}/> Example teams and events are fictional. Insights are based on recorded observations, not an actual match feed.</p></div>
+          <div className="section-label"><div><span className="label-index">01</span><h2>Match dashboard</h2></div><div className="tag">{isDemoMatch ? 'SYNTHETIC DEMO DATA' : 'EDITED / IMPORTED NOTES'}</div></div>
+          <div className="match-card"><div className="match-meta"><span>{isDemoMatch ? 'FRIENDLY / DEMO MATCH' : 'MANUAL MATCH NOTEBOOK'}</span><span>{lastLoggedMinute === null ? 'NO OBSERVATIONS YET' : 'LAST RECORDED EVENT · '+lastLoggedMinute+'′'}</span></div><div className="match-line"><div><span className="team-monogram blue">{home.trim().slice(0,1).toUpperCase()||'H'}</span><input className="team-name-input" aria-label="Our team name" maxLength={42} value={home} onChange={e=>{setHome(e.target.value);invalidateResult();setSessionStatus('Fixture changed · Not saved');}}/></div><div className="vs">VS<span>NO SCORE TRACKED</span></div><div className="right-team"><span className="team-monogram ink">{away.trim().slice(0,1).toUpperCase()||'A'}</span><input className="team-name-input away-team-input" aria-label="Opponent team name" maxLength={42} value={away} onChange={e=>{setAway(e.target.value);invalidateResult();setSessionStatus('Fixture changed · Not saved');}}/></div></div><p className="match-notice"><ShieldCheck size={15}/> {isDemoMatch ? 'Example teams and events are fictional. Insights are based on recorded observations, not an actual match feed.' : 'Notes are manually entered and may include fictional demo events. Insights use these notes, not a live match feed.'}</p></div>
           <div className="stat-grid">{statDisplay.map(([key, label, Icon]) => <div className="stat-card" key={key}><span className="stat-top"><span>{label}</span><Icon size={18}/></span><strong>{stats[key]}</strong><span className="stat-foot">From {stats.logged} logged observations</span></div>)}</div>
 
 
@@ -380,7 +411,7 @@ function App() {
               <div className="timeline">
                 {events.length === 0 && <p className="empty">No events yet. Log your first observation below.</p>}
                 {events.length > 0 && visibleEvents.length === 0 && <p className="empty">No observations match these filters. Your original notes have not changed.</p>}
-                {visibleEvents.map((event) => <div className="event" key={event.id}>
+                {visibleEvents.map((event) => <div className={'event'+(editingId===event.id?' editing':'')} key={event.id}>
                   <div className="minute">{event.minute}'</div>
                   <span className={'event-marker ' + (event.team === 'Us' ? 'ours' : 'theirs')}/>
                   <div className="event-body">
@@ -390,7 +421,7 @@ function App() {
                     {editingId === event.id && editDraft ? <div className="edit-form" role="group" aria-label={'Edit observation at minute ' + event.minute}>
                       <div className="edit-row">
                         <label>MIN<input aria-label={'Edit minute at ' + event.minute} type="number" min="0" max="120" step="1"
-                          value={editDraft.minute} onChange={e=>setEditDraft(p=>p?{...p,minute:Number(e.target.value)}:null)}/></label>
+                          value={Number.isNaN(editDraft.minute)?'':editDraft.minute} onChange={e=>setEditDraft(p=>p?{...p,minute:e.target.valueAsNumber}:null)}/></label>
                         <label>TEAM<select aria-label={'Edit team at ' + event.minute} value={editDraft.team}
                           onChange={e=>setEditDraft(p=>p?{...p,team:e.target.value as Team}:null)}>
                           <option value="Us">Us</option><option value="Opponent">Opponent</option>
@@ -400,24 +431,24 @@ function App() {
                           {EVENT_TYPES.map((type:string)=><option key={type}>{type}</option>)}
                         </select></label>
                       </div>
-                      <label>OBSERVATION<textarea aria-label={'Edit observation text at ' + event.minute}
+                        <label>OBSERVATION<textarea id="edit-observation-note" aria-label={'Edit observation text at ' + event.minute}
                         rows={2} maxLength={240} value={editDraft.note}
                         onChange={e=>setEditDraft(p=>p?{...p,note:e.target.value}:null)}/></label>
                       <div className="edit-actions">
                         <button type="button" className="button-secondary" onClick={saveObservationEdit}>Save changes</button>
-                        <button type="button" className="button-secondary" onClick={()=>{setEditingId(null);setEditDraft(null);}}><X size={14}/> Cancel</button>
+                        <button type="button" className="button-secondary" onClick={()=>{returnToEditButton(event.id);setEditingId(null);setEditDraft(null);}}><X size={14}/> Cancel</button>
                       </div>
                     </div> : <p>{event.note}</p>}
                   </div>
                   <div className="event-actions">
-                    <button type="button" className="icon-button" title="Edit observation"
+                    <button type="button" id={'edit-event-'+event.id} className="icon-button" title="Edit observation"
                       aria-label={'Edit event at minute ' + event.minute} onClick={()=>editObservation(event)}><Pencil size={15}/></button>
                     <button type="button" className="icon-button" title="Delete observation"
                       aria-label={'Delete event at minute ' + event.minute} onClick={()=>deleteObservation(event)}><Trash2 size={15}/></button>
                   </div>
                 </div>)}
               </div>
-              <form className="event-form" onSubmit={addEvent}><strong><Plus size={15}/> Add an observation</strong><div className="form-row"><label>MIN<input type="number" min="0" max="120" step="1" value={newEvent.minute} onChange={(e) => setNewEvent(p=>({...p,minute: Number(e.target.value)}))} required/></label><label>TEAM<select value={newEvent.team} onChange={e=>setNewEvent(p=>({...p,team:e.target.value as Team}))}><option>Us</option><option>Opponent</option></select></label><label className="type-select">EVENT<select value={newEvent.type} onChange={e=>setNewEvent(p=>({...p,type:e.target.value}))}>{EVENT_TYPES.map((type: string)=><option key={type}>{type}</option>)}</select></label></div><label className="note-label">WHAT HAPPENED?<textarea value={newEvent.note} onChange={e=>setNewEvent(p=>({...p,note:e.target.value.slice(0,240)}))} placeholder="e.g. Left side exposed during transition..." maxLength={240} rows={2} required/></label><button className="button-secondary" type="submit" disabled={events.length>=50}><Plus size={16}/> Log observation</button></form>
+              <form className="event-form" onSubmit={addEvent}><strong><Plus size={15}/> Add an observation</strong><div className="form-row"><label>MIN<input type="number" min="0" max="120" step="1" value={Number.isNaN(newEvent.minute)?'':newEvent.minute} onChange={(e) => setNewEvent(p=>({...p,minute: e.target.valueAsNumber}))} required/></label><label>TEAM<select value={newEvent.team} onChange={e=>setNewEvent(p=>({...p,team:e.target.value as Team}))}><option>Us</option><option>Opponent</option></select></label><label className="type-select">EVENT<select value={newEvent.type} onChange={e=>setNewEvent(p=>({...p,type:e.target.value}))}>{EVENT_TYPES.map((type: string)=><option key={type}>{type}</option>)}</select></label></div><label className="note-label">WHAT HAPPENED?<textarea value={newEvent.note} onChange={e=>setNewEvent(p=>({...p,note:e.target.value.slice(0,240)}))} placeholder="e.g. Left side exposed during transition..." maxLength={240} rows={2} required/></label><button className="button-secondary" type="submit" disabled={events.length>=50}><Plus size={16}/> Log observation</button></form>
             </section>
 
             <section className="panel ai-panel" id="ai-studio"><div className="panel-title"><div><span className="overline blue-text">THE INTELLIGENCE</span><h2>Hybrid AI studio <Sparkles size={21}/></h2><p>Turn raw observations into coaching decisions.</p></div></div>
@@ -441,13 +472,14 @@ function App() {
                   <p>{mode === 'local' ? 'On-device only: the SDK will not choose a cloud model for this request. An installed compatible device model is required.' :
                     mode === 'hybrid' ? 'Hybrid: this request can send your logged notes to Firebase AI Logic and Gemini Cloud if on-device inference is unavailable. Do not enter real player identifiers.' :
                     'Cloud: your logged notes are sent to Firebase AI Logic and Gemini Cloud for analysis. Do not enter real player identifiers.'}</p>
-                  {mode !== 'local' && <label className="privacy-confirm"><input type="checkbox" checked={privacyAcknowledged} onChange={e=>setPrivacyAcknowledged(e.target.checked)}/><span>I understand that this analysis may use cloud inference.</span></label>}
+                  {mode !== 'local' && <label className="privacy-confirm"><input type="checkbox" checked={privacyAcknowledged} onChange={e=>{setPrivacyAcknowledged(e.target.checked);if(!e.target.checked)invalidateResult(false);}}/><span>I understand that this analysis may use cloud inference.</span></label>}
                 </div>
               </div>
               <button type="button" className="button-main" onClick={analyze} aria-busy={state==='working'} disabled={state==='working'||!events.length||(mode!=='local'&&!privacyAcknowledged)}><Sparkles size={18}/>{state === 'working' ? 'Analyzing observations…' : 'Generate match intelligence'}<ArrowRight size={18}/></button>
-              {progress !== null && state === 'working' && mode !== 'cloud' && <p className="download-progress">On-device model download: {progress}% (cloud may be used while downloading)</p>}
+              {state === 'working' && <button type="button" className="button-secondary stop-analysis" onClick={()=>activeRequest.current?.abort()}><X size={15}/> Stop waiting</button>}
+              {progress !== null && state === 'working' && mode !== 'cloud' && <p className="download-progress">On-device model download: {progress}% {mode==='local'?'(local-only; no cloud fallback)':'(cloud may be used while downloading)'}</p>}
               {state === 'error' && <div className="error" role="alert">{error}</div>}
-              {state === 'working' && <p className="analysis-status" role="status" aria-live="polite">Generating an evidence-linked report. The source will be displayed only after the Firebase SDK returns it.</p>}
+              {state === 'working' && <p className="analysis-status" role="status" aria-live="polite">Generating an evidence-linked report. The source will be displayed only after the Firebase SDK returns it. You can stop waiting; notes already sent cannot be recalled.</p>}
               {state === 'done' && <div id="ai-output" className="ai-result" aria-label="Generated analysis" role="region"><div className="result-heading"><strong><CheckCircle2 size={17}/> Analysis generated</strong><span className="source-pill">{inferenceLabel(source)}</span></div><div className="report-introduction">
                   <span>COACHING INTELLIGENCE</span>
                   <h3>{goal}</h3>
@@ -506,10 +538,10 @@ function App() {
           <footer><span>© 2026 MATCHMIND · COACHING WORKSPACE</span><span><WifiOff size={15}/> Offline requires a supported on-device model <CircleHelp size={14}/></span></footer>
         </div>
         <nav className="mobile-nav" aria-label="Mobile navigation">
-          <a href="#overview"><BarChart3 size={19}/><span>Overview</span></a>
-          <a href="#notebook"><FileText size={19}/><span>Notebook</span></a>
-          <a href="#ai-studio"><Sparkles size={19}/><span>AI studio</span></a>
-          <a href="#how-it-works"><Compass size={19}/><span>How it works</span></a>
+          <a aria-current={activeSection==='overview'?'location':undefined} href="#overview"><BarChart3 size={19}/><span>Overview</span></a>
+          <a aria-current={activeSection==='notebook'?'location':undefined} href="#notebook"><FileText size={19}/><span>Notebook</span></a>
+          <a aria-current={activeSection==='ai-studio'?'location':undefined} href="#ai-studio"><Sparkles size={19}/><span>AI studio</span></a>
+          <a aria-current={activeSection==='how-it-works'?'location':undefined} href="#how-it-works"><Compass size={19}/><span>How it works</span></a>
         </nav>
       </main>
     </div>

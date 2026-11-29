@@ -41,7 +41,8 @@ const SECTION_ALIASES = Object.freeze({
 });
 
 function sectionKey(label) {
-  return SECTION_ALIASES[String(label).toLowerCase().replace(/[\s]+/g,' ').trim()] ?? null;
+  const key = String(label).toLowerCase().replace(/[\s]+/g,' ').trim();
+  return Object.hasOwn(SECTION_ALIASES, key) ? SECTION_ALIASES[key] : null;
 }
 function sectionMarker(line) {
   const numbered = line.match(/^\(([1-4])\)(?:\s+(.*))?$/);
