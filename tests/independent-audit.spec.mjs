@@ -98,11 +98,16 @@ test('AUDIT: keyboard accessible edit form and consent revocation after evidence
 });
 
 test('AUDIT: 50-observation cap cannot be bypassed through the form',async({page})=>{
+  // Capacity stress test: remove scroll animation and await each visible commit.
+  // Normal-motion logging remains covered by the end-to-end coach journeys.
+  await page.emulateMedia({reducedMotion:'reduce'});
   await openWorkspace(page);
   const field=page.getByPlaceholder('e.g. Left side exposed during transition...');
   for(let i=0;i<44;i++){
     await field.fill('Recorded event '+i);
     await page.getByRole('button',{name:'Log observation'}).click();
+    await expect(page.locator('.event')).toHaveCount(7+i);
+    await expect(field).toHaveValue('');
   }
   await expect(page.locator('.event')).toHaveCount(50);
   await expect(page.getByRole('button',{name:'Log observation'})).toBeDisabled();

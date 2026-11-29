@@ -40,7 +40,7 @@ Relevant implementation: [workspace](../src/main.tsx), [Firebase adapter](../src
 
 ## Real production verification
 
-On November 29, the existing public HTTPS deployment loaded without an application exception. Read-only checks verified enforced CSP, HSTS, `nosniff`, anti-framing, referrer and permissions headers. `/.env`, `/.git/config` and `/package-lock.json` each returned 404.
+On November 29, Vercel confirmed that production still served `dd22e4a6c4903613b38d9f065ce9412a9ba04df1`. The public HTTPS deployment loaded without an application exception. Read-only checks verified enforced CSP, HSTS, `nosniff`, anti-framing, referrer and permissions headers. `/.env`, `/.git/config` and `/package-lock.json` each returned 404.
 
 One normal headless Chromium attempt was rejected by App Check. A separate legitimate request through the connected browser succeeded with the default fictional notebook: App Check HTTP 200, Firebase inference HTTP 200, requested **Hybrid**, SDK-reported **CLOUD**, and a rendered report/evidence receipt. The UI reported 7.8 seconds and timestamp linkage of 3/6. This is one observed request on the existing deployment, not a benchmark or verification of the candidate deployment.
 
@@ -60,11 +60,13 @@ The accompanying evidence bundle contains `baseline-unit.log`, `baseline-build.l
 | Candidate unit suite | 46 passed |
 | Candidate `release:verify` | Passed: unit/source checks, production dependency audit and build |
 | Full dependency audit including development dependencies | No known advisories at the audit snapshot |
-| Final three-engine browser matrix | See final PR check runs and accompanying matrix log |
+| Three-engine browser matrix on runtime commit `9b10a53` | Passed in [clean-install CI](https://github.com/keerthiprakash18/matchmind-hybrid/actions/runs/46234445377); final PR checks and accompanying logs identify the complete candidate head |
 | Real existing-production Hybrid response | Verified CLOUD through normal App Check in the connected browser |
 | Real candidate Nano/offline execution | Not verified |
 
 Browser tests now wait for React content and font layout before pointer/keyboard assertions. The initial cross-browser runs exposed an actual WebKit skip-link problem as well as premature keyboard actions and intermittent early clicks in the harness; failed runs were investigated, not reported as passes. Fresh request-state and generated-report tests are clearly synthetic. No mock response or route badge was inserted into the application.
+
+The capacity stress test additionally waits for every visible observation and cleared draft before the next submission, with reduced motion for that stress test. Three repeated WebKit capacity runs pass. Ordinary coach journeys retain normal-motion coverage.
 
 ## Design direction and evidence
 
