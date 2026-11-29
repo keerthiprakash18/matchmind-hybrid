@@ -156,7 +156,7 @@ function App() {
     setNewEvent({...defaults});
     invalidateResult();
     setSessionStatus('Blank match · Ready to log');
-    document.getElementById('notebook')?.scrollIntoView({behavior:'smooth',block:'start'});
+    document.getElementById('notebook')?.scrollIntoView({behavior:'instant',block:'start'});
   };
   const loadSampleMatch = () => {
     if (!window.confirm('Load the fictional demo match? Your current unsaved observations will be replaced. Your saved tab session will remain available.')) return;
@@ -167,7 +167,7 @@ function App() {
     setNewEvent({...defaults});
     invalidateResult();
     setSessionStatus('Fictional demo restored · Not saved');
-    document.getElementById('notebook')?.scrollIntoView({behavior:'smooth',block:'start'});
+    document.getElementById('notebook')?.scrollIntoView({behavior:'instant',block:'start'});
   };
   const clearSession = () => {
     if(!window.confirm('Clear match notes and the saved tab session? This cannot be undone.'))return;
