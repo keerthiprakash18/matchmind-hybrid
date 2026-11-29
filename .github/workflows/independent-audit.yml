@@ -24,7 +24,6 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm install --no-save --package-lock=false @playwright/test@1.56.1 @axe-core/playwright@4.10.2
       - run: npx playwright install --with-deps chromium
       - name: Start source in isolated Vite environment
         shell: bash
@@ -62,7 +61,6 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm install --no-save --package-lock=false @playwright/test@1.56.1 @axe-core/playwright@4.10.2
       - run: npx playwright install --with-deps chromium
       - name: Require production to serve the new CSP before starting acceptance
         shell: bash

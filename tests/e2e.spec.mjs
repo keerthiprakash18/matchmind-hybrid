@@ -1,9 +1,10 @@
+import { openWorkspace } from './workspace.mjs';
 import { test, expect } from '@playwright/test';
 import { readFileSync, mkdirSync } from 'node:fs';
 test.use({ baseURL: process.env.BASE_URL || 'http://127.0.0.1:4173' });
 
 test('desktop workspace preserves local session and exports safe CSV', async ({ page }) => {
-  await page.goto('/');
+  await openWorkspace(page);
   await expect(page.getByRole('heading', { name: /Better decisions/i })).toBeVisible();
   await expect(page.locator('.event')).toHaveCount(6);
   await page.getByRole('textbox', { name: 'Our team name' }).fill('Blue City FC');
@@ -14,6 +15,7 @@ test('desktop workspace preserves local session and exports safe CSV', async ({ 
   await expect(page.getByText(/Saved in this browser tab only/)).toBeVisible();
   await page.getByRole('button', { name: /Delete event at minute/ }).first().click();
   await expect(page.locator('.event')).toHaveCount(6);
+  page.once('dialog',dialog=>dialog.accept());
   await page.getByRole('button', { name: 'Restore' }).click();
   await expect(page.locator('.event')).toHaveCount(7);
   await expect(page.getByRole('textbox', { name: 'Our team name' })).toHaveValue('Blue City FC');
@@ -27,7 +29,7 @@ test('desktop workspace preserves local session and exports safe CSV', async ({ 
 
 test('mobile layout avoids horizontal overflow and supports notebook actions', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await openWorkspace(page);
   await expect(page.getByRole('heading', { name: /Better decisions/i })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save session' })).toBeVisible();
   const overflow=await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -40,7 +42,7 @@ test('mobile layout avoids horizontal overflow and supports notebook actions', a
 });
 
 test('dynamic fixture labels and latest recorded event stay accurate', async ({page}) => {
-  await page.goto('/');
+  await openWorkspace(page);
   await expect(page.getByText('LAST RECORDED EVENT · 41′')).toBeVisible();
   await page.getByRole('textbox', {name:'Our team name'}).fill('Scarlet City');
   await expect(page.locator('.team-monogram.blue')).toHaveText('S');
@@ -52,7 +54,7 @@ test('dynamic fixture labels and latest recorded event stay accurate', async ({p
 
 
 test('cloud and hybrid inference require informed cloud-transfer consent; local mode does not', async ({ page }) => {
-  await page.goto('/');
+  await openWorkspace(page);
   const studio=page.locator('#ai-studio');
   const generate=studio.getByRole('button', { name: /Generate match intelligence/i });
   const consent=studio.getByRole('checkbox', { name: /I understand that this analysis may use cloud inference/i });
@@ -70,19 +72,19 @@ test('cloud and hybrid inference require informed cloud-transfer consent; local 
 });
 
 
-test('capture clean desktop and mobile visual review screenshots', async ({ page }) => {
+test('capture clean desktop and mobile visual review screenshots', async ({ page },testInfo) => {
   mkdirSync('artifacts', { recursive: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  await page.screenshot({ path: 'artifacts/matchmind-desktop.png', fullPage: true });
+  await openWorkspace(page);
+  await page.screenshot({ path: 'artifacts/matchmind-'+testInfo.project.name+'-desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await page.screenshot({ path: 'artifacts/matchmind-mobile.png', fullPage: true });
+  await page.screenshot({ path: 'artifacts/matchmind-'+testInfo.project.name+'-mobile.png', fullPage: true });
 });
 
 
 test('tactical signals are derived from observations and clear with the notebook', async ({ page }) => {
-  await page.goto('/');
+  await openWorkspace(page);
   await expect(page.getByRole('heading', { name: 'Signals worth reviewing' })).toBeVisible();
   await expect(page.locator('.signal-card').first()).toContainText('21′');
   page.once('dialog', dialog => dialog.accept());
@@ -93,7 +95,7 @@ test('tactical signals are derived from observations and clear with the notebook
 
 
 test('judges can use the demo without registration, and start a blank match safely', async ({page}) => {
-  await page.goto('/');
+  await openWorkspace(page);
   await expect(page.getByText('No login required · Fictional data ready to try')).toBeVisible();
   await expect(page.getByRole('button',{name:'Explore the demo'})).toBeVisible();
   await page.getByRole('button',{name:'Explore the demo'}).click();
@@ -110,7 +112,7 @@ test('judges can use the demo without registration, and start a blank match safe
 
 
 test('cloud consent is revoked when the evidence changes', async ({ page }) => {
-  await page.goto('/');
+  await openWorkspace(page);
   const studio=page.locator('#ai-studio');
   await studio.getByRole('button', { name: /^Cloud Remote model only$/i }).click();
   const consent=studio.getByRole('checkbox', { name: /I understand that this analysis may use cloud inference/i });
@@ -123,7 +125,8 @@ test('cloud consent is revoked when the evidence changes', async ({ page }) => {
 });
 
 test('keyboard users can skip directly to the workspace', async ({ page }) => {
-  await page.goto('/');
+  await openWorkspace(page);
+  await expect(page.getByRole('link', {name:'Skip to match workspace'})).toBeAttached();
   await page.keyboard.press('Tab');
   const link=page.getByRole('link', {name:'Skip to match workspace'});
   await expect(link).toBeFocused();
@@ -133,7 +136,7 @@ test('keyboard users can skip directly to the workspace', async ({ page }) => {
 
 
 test('coach can correct an observation without deleting it, and undo accidental removal', async ({page}) => {
-  await page.goto('/');
+  await openWorkspace(page);
   await page.getByRole('button',{name:'Edit event at minute 8'}).click();
   await page.getByRole('textbox',{name:'Edit observation text at 8'}).fill('Recovery on the left in the 8th minute.');
   await page.getByRole('button',{name:'Save changes'}).click();
@@ -147,7 +150,7 @@ test('coach can correct an observation without deleting it, and undo accidental 
 });
 
 test('filters find evidence without modifying AI summary or event counts', async ({page}) => {
-  await page.goto('/');
+  await openWorkspace(page);
   const notes=page.locator('#notebook');
   await notes.getByLabel('Filter by team').selectOption('Opponent');
   await expect(notes.locator('.event')).toHaveCount(2);
@@ -165,7 +168,7 @@ test('filters find evidence without modifying AI summary or event counts', async
 });
 
 test('portable JSON export and import works locally with confirmation and rejects invalid data', async ({page}) => {
-  await page.goto('/');
+  await openWorkspace(page);
   const download=page.waitForEvent('download');
   await page.getByRole('button',{name:'Export session'}).click();
   const sessionDownload=await download;
@@ -192,7 +195,7 @@ test('portable JSON export and import works locally with confirmation and reject
 
 test('320px and 200 percent equivalent narrow viewport has no horizontal page overflow', async ({page}) => {
   await page.setViewportSize({width:320,height:760});
-  await page.goto('/');
+  await openWorkspace(page);
   const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
   await expect(page.getByRole('button',{name:'Import session'})).toBeVisible();

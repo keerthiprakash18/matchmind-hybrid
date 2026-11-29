@@ -10,7 +10,7 @@
 ## Vercel setup
 - Team: use the connected Vercel team designated by the owner; **never automatically select a different team**.
 - Import GitHub repo `keerthiprakash18/matchmind-hybrid`; framework **Vite**, root `./`, production branch `main`.
-- Build command `npm run build`; output `dist`. The repository already includes `vercel.json` with baseline security headers.
+- Build command `npm run release:verify`; output `dist`. This matches `vercel.json` and runs unit, source safety and production dependency checks before the TypeScript/Vite build.
 - Add the following **public Firebase web config** in **Vercel Environment Variables**, not in GitHub: `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, and `VITE_APPCHECK_SITE_KEY`.
 - Set `VITE_ENABLE_APP_CHECK_DEBUG=false` for **Production and Preview**. Never paste a Firebase App Check debug token or service-account key into Vercel frontend environment variables.
 - Vercel environment changes require a redeploy to apply to Vite's baked build output.

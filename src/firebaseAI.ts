@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { getAI, getGenerativeModel, GoogleAIBackend, InferenceMode } from 'firebase/ai';
+import { waitForInference } from './inferenceRequest.mjs';
 
 type Mode = 'hybrid' | 'local' | 'cloud';
 
@@ -41,25 +42,32 @@ function requireFirebase() {
 export async function generateAnalysis(
   prompt: string,
   mode: Mode,
-  onProgress: (fraction: number) => void
+  onProgress: (fraction: number) => void,
+  signal: AbortSignal
 ): Promise<{ text: string; source: string }> {
+  signal.throwIfAborted();
   const app = requireFirebase();
   const ai = getAI(app, { backend: new GoogleAIBackend() });
   const inferenceMode = mode === 'local'
     ? InferenceMode.ONLY_ON_DEVICE
     : mode === 'cloud' ? InferenceMode.ONLY_IN_CLOUD : InferenceMode.PREFER_ON_DEVICE;
-  const model = getGenerativeModel(ai, { mode: inferenceMode, inCloudParams: { model: 'gemini-3.5-flash-lite' } });
+  const model = getGenerativeModel(ai, {
+    mode: inferenceMode,
+    inCloudParams: { model: 'gemini-3.5-flash-lite' },
+    onDeviceParams: { createOptions: { signal } }
+  });
   if (mode !== 'cloud') {
     // Start model initialization immediately on the user's click, before awaiting anything.
     const initialization = model.initializeDeviceModel(onProgress);
     if (mode === 'local') {
-      await initialization; // Local-only must wait for Gemini Nano before inferencing.
+      await waitForInference(initialization, signal); // Local-only waits for Gemini Nano.
     } else {
       // Hybrid may fall back to cloud while the model is still downloading.
       void initialization.catch(() => {});
     }
   }
-  const result = await model.generateContent(prompt);
+  signal.throwIfAborted();
+  const result = await waitForInference(model.generateContent(prompt, { signal }), signal);
   const responseText = result.response.text().trim();
   if (!responseText) throw new Error('The model returned an empty response.');
   return {
