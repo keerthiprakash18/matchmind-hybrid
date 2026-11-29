@@ -15,7 +15,7 @@ import { recordInferenceRun } from './inferenceHistory.mjs';
 import { structureCoachingReport, groupReportBlocks } from './reportFormat.mjs';
 import { analyzeEvidence } from './evidence.mjs';
 import { deriveSignals } from './signals.mjs';
-import { ANALYSIS_TIMEOUT_MS } from './inferenceRequest.mjs';
+import { ANALYSIS_TIMEOUT_MS, waitForInference } from './inferenceRequest.mjs';
 import './style.css';
 
 type Team = 'Us' | 'Opponent';
@@ -95,18 +95,21 @@ function App() {
   }, [editingId]);
   useEffect(() => {
     let active = true;
+    const supportCheck = new AbortController();
+    const timeout = window.setTimeout(() => supportCheck.abort(), 5000);
     (async () => {
       try {
         const api=(globalThis as typeof globalThis & {LanguageModel?: {availability:()=>Promise<string>}}).LanguageModel;
-        const status=api && typeof api.availability==='function' ? await api.availability() : 'unavailable';
+        const status=api && typeof api.availability==='function' ? await waitForInference(api.availability(),supportCheck.signal) : 'unavailable';
         if (!active) return;
         setDeviceStatus(status==='available' ? 'Chrome local model available' :
           status==='downloadable' ? 'Local model can be downloaded' :
           status==='downloading' ? 'Local model downloading' :
           'On-device model unavailable in this browser');
       } catch { if(active)setDeviceStatus('Local model support could not be checked'); }
+      finally { window.clearTimeout(timeout); }
     })();
-    return () => { active = false; };
+    return () => { active = false; supportCheck.abort(); window.clearTimeout(timeout); };
   }, []);
   const ready = isFirebaseConfigured();
 
@@ -184,7 +187,7 @@ function App() {
     document.body.appendChild(link);link.click();link.remove();
     window.setTimeout(()=>URL.revokeObjectURL(url),1500);
   };
-  const coachingBrief=()=>exportBrief({home,away,events,goal,output,source});
+  const coachingBrief=()=>exportBrief({home,away,events,goal,output,source,requestedMode,durationMs});
   const downloadSession = () => {
     try {
       const json=exportSessionJson({schemaVersion:2,home,away,events});
@@ -507,12 +510,12 @@ function App() {
                     <div><small>REQUESTED</small><strong>{requestedMode === 'hybrid' ? 'Hybrid' : requestedMode === 'local' ? 'On-device' : 'Cloud'}</strong></div>
                     <div><small>ACTUAL ROUTE</small><strong>{inferenceLabel(source)}</strong></div>
                     <div><small>RESPONSE TIME</small><strong>{durationMs === null ? '—' : (durationMs/1000).toFixed(1)+'s'}</strong></div>
-                    <div><small>EVENTS CITED</small><strong>{evidence.linkedEventCount}/{evidence.loggedEventCount}</strong></div>
+                    <div><small>MINUTES MATCHED</small><strong>{evidence.citedMinutes.length}/{evidence.loggedMinutes.length}</strong></div>
                   </div>
                   {requestedMode === 'hybrid' && (source === 'in_cloud' || source === 'IN_CLOUD') && <p className="fallback-verified"><CheckCircle2 size={15}/> Cloud response in Hybrid mode recorded. On-device availability and the reason for fallback require separate verification.</p>}
                   {evidence.citedMinutes.length === 0 && <p className="evidence-warning">This response contains no recognized logged timestamps. Review all recommendations against your notebook.</p>}
                   {evidence.unloggedMinutes.length > 0 && <p className="evidence-warning">Review unlogged time references: {evidence.unloggedMinutes.map(n=>n+'′').join(', ')}. They might refer to an event not in your notebook.</p>}
-                  <p className="evidence-disclaimer">Timestamp matching only; it does not prove that the model's tactical statements are true. Review every recommendation.</p>
+                  <p className="evidence-disclaimer">Timestamp matching only. Several notes can share a minute; a match does not identify which note supports a claim or prove tactical accuracy.</p>
                 </div>
                 <p>AI-generated guidance — verify with the full match context before acting.</p><div className="export-actions"><button onClick={downloadBrief}><Download size={15}/> Download briefing</button><button onClick={copyBrief}><Copy size={15}/> Copy briefing</button></div><span className="export-status" role="status">{exportStatus}</span></div>}
               {state === 'idle' && <div className="result-placeholder"><div className="orb"><Sparkles size={23}/></div><h3>Your next insight starts here.</h3><p>Choose a focus, then analyze real observations using Firebase AI Logic. No mock AI response is shown.</p></div>}
@@ -526,7 +529,7 @@ function App() {
                     <span className="route-compare-overline">REQUESTED {run.requested.toUpperCase()}</span>
                     <strong>{inferenceLabel(run.source)}</strong>
                     <span>{(run.durationMs/1000).toFixed(1)}s response</span>
-                    <small>{run.citedEvents}/{run.loggedEvents} timestamps linked</small>
+                    <small>{run.citedEvents}/{run.loggedEvents} notes at cited minutes</small>
                   </div>)}
                 </div>
                 <p>Most recent first · Real Firebase SDK source, never inferred from selected mode. Only route statistics are kept in this tab's memory; changing notes clears the comparison. Timestamp matches do not verify coaching accuracy.</p>

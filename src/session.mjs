@@ -1,6 +1,8 @@
 /** Browser-tab session helpers. No storage is used without user action. */
 import { summarize } from './logic.mjs';
 import { deriveSignals } from './signals.mjs';
+import { analyzeEvidence } from './evidence.mjs';
+import { structureCoachingReport } from './reportFormat.mjs';
 export const SESSION_KEY = 'matchmind-session-v2';
 export const MAX_EVENTS = 50;
 export const MAX_NOTE_LENGTH = 240;
@@ -37,9 +39,28 @@ export function exportEventsCsv(events) {
   const rows=[['Minute','Team','Event','Observation'],...events.map(e=>[e.minute,e.team,e.type,e.note])];
   return rows.map(row=>row.map(escapeCsvCell).join(',')).join('\r\n')+'\r\n';
 }
-export function exportBrief({home,away,events,goal,output,source}) {
-  const lines=['# MatchMind · Coaching brief','','Fixture: '+safeText(home,42)+' vs '+safeText(away,42),'Focus: '+safeText(goal,40),'Inference source: '+(source||'Not verified'),'Data provenance: User-entered notes, not a live match feed.','','## Logged events',''];
-  for(const event of events) lines.push(event.minute+"' · "+event.team+" · "+event.type+": "+safeText(event.note,240));
+// Exported Markdown may be opened in a viewer that permits raw HTML and images.
+// User/model text must stay literal there, just as it does in the React view.
+const markdownText = value => String(value ?? '').replace(/([\\`*_{}\[\]()#+.!|<>~&-])/g,'\\$1');
+const markdownEmphasis = value => String(value ?? '').split(/(\*\*[^*]+\*\*)/g)
+  .map(part=>part.startsWith('**')&&part.endsWith('**') ? '**'+markdownText(part.slice(2,-2))+'**' : markdownText(part)).join('');
+const reportMarkdown = output => structureCoachingReport(output).map(section => {
+  const blocks=section.blocks.map(block=>{
+    const text=markdownEmphasis(block.text);
+    if(block.kind==='bullet') return '- '+text;
+    if(block.kind==='numbered') {
+      const item=block.text.match(/^(\d{1,2})\.\s*(.*)$/);
+      return item ? item[1]+'. '+markdownEmphasis(item[2]) : text;
+    }
+    return block.kind==='heading' ? '#### '+text : text;
+  });
+  return ['### '+section.title,'',blocks.join('\n\n')].join('\n');
+}).join('\n\n');
+
+export function exportBrief({home,away,events,goal,output,source,requestedMode,durationMs}) {
+  const reportedSource=['in_cloud','IN_CLOUD','on_device','ON_DEVICE'].includes(source) ? source : source ? 'UNREPORTED' : 'Not verified';
+  const lines=['# MatchMind · Coaching brief','','Fixture: '+markdownText(safeText(home,42))+' vs '+markdownText(safeText(away,42)),'Focus: '+markdownText(safeText(goal,40)),'Inference source: '+reportedSource,'Data provenance: User-entered notes, not a live match feed.','','## Logged events',''];
+  for(const event of events) lines.push(event.minute+"' · "+markdownText(event.team)+" · "+markdownText(event.type)+": "+markdownText(safeText(event.note,240)));
   const counts=summarize(events);
   lines.push('','## Recorded event counts (not live match statistics)','',
     'Our shots: '+counts.shots,
@@ -53,7 +74,22 @@ export function exportBrief({home,away,events,goal,output,source}) {
   for(const signal of review) {
     lines.push('- '+safeText(signal.title,100)+' ('+signal.minutes.join("', ")+"'): "+safeText(signal.detail,300));
   }
-  lines.push('','## AI analysis','',output||'Not generated. Your observation summary and review questions above do not require AI.','','AI suggestions are not verified match facts. Coach review required.','');
+  lines.push('','## AI analysis','',output ? reportMarkdown(output) : 'Not generated. Your observation summary and review questions above do not require AI.');
+  if(output) {
+    const evidence=analyzeEvidence(output,events);
+    const modes={hybrid:'Hybrid',local:'On-device only',cloud:'Cloud only'};
+    lines.push('','## Inference and timestamp receipt','');
+    if(Object.hasOwn(modes,requestedMode)) lines.push('Requested mode: '+modes[requestedMode]);
+    if(Number.isFinite(durationMs)&&durationMs>=0) lines.push('Observed response time: '+(durationMs/1000).toFixed(1)+'s (one request; not a benchmark)');
+    lines.push('Logged notes: '+events.length,
+      'Distinct logged minutes: '+evidence.loggedMinutes.length,
+      'Matched logged minutes: '+evidence.citedMinutes.length+'/'+evidence.loggedMinutes.length);
+    if(evidence.citedMinutes.length) lines.push('Matched minutes: '+evidence.citedMinutes.map(n=>n+'′').join(', '));
+    else lines.push('Warning: No recognized logged timestamps. Review every recommendation against the notebook.');
+    if(evidence.unloggedMinutes.length) lines.push('Warning: Unlogged time references: '+evidence.unloggedMinutes.map(n=>n+'′').join(', '));
+    lines.push('Timestamp matching only. A minute may contain multiple notes; a match does not identify which note supports a claim or prove tactical accuracy.');
+  }
+  lines.push('','AI suggestions are not verified match facts. Coach review required.','');
   return lines.join('\n');
 }
 export function eventDistribution(events) {

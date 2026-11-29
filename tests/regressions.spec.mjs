@@ -1,6 +1,8 @@
 import { openWorkspace } from './workspace.mjs';
 import {test,expect} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import * as commonmark from 'commonmark';
+import {readFile} from 'node:fs/promises';
 
 test.use({baseURL:process.env.BASE_URL||'http://127.0.0.1:4173'});
 
@@ -10,14 +12,15 @@ const generate = page => page.getByRole('button',{name:'Generate match intellige
 
 // Synthetic, deferred SDK boundary for request-state tests ONLY.
 // None of these responses is evidence of Firebase, Nano, Cloud, latency or AI quality.
-async function deferredAI(page) {
+async function deferredAI(page,text='Overview: Synthetic QA fixture.\nInsights:\n- At minute 8 a recovery was logged.\nCoaching adjustments:\n- Review the notes.\nLimitations: This is a UI test fixture.') {
   await page.route('**/src/firebaseAI.ts*',route=>route.fulfill({
     contentType:'application/javascript',
     body:`export const isFirebaseConfigured=()=>true;
+      const qaText=${JSON.stringify(text)};
       window.qaRequests=[];
       export function generateAnalysis(prompt,mode,progress,signal) {
         return new Promise((resolve,reject)=>{
-          const request={aborted:false,complete:()=>resolve({text:'Overview: Synthetic QA fixture.\\nInsights:\\n- At minute 8 a recovery was logged.\\nCoaching adjustments:\\n- Review the notes.\\nLimitations: This is a UI test fixture.',source:'in_cloud'}),fail:reject};
+          const request={aborted:false,complete:()=>resolve({text:qaText,source:'in_cloud'}),fail:reject};
           window.qaRequests.push(request);
           signal?.addEventListener('abort',()=>{request.aborted=true;reject(signal.reason);},{once:true});
         });
@@ -164,4 +167,46 @@ test('mobile controls and an expanded edit form remain usable without sideways s
   const scan=await new AxeBuilder({page}).include('#notebook').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
   expect(scan.violations.map(v=>v.id)).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('portable briefing preserves warnings and counts distinct minutes without activating embedded markup',async({page})=>{
+  await deferredAI(page,'Overview: Synthetic QA fixture.\nInsights:\n- Recovery at minute 8.\n- Review an unlogged reference at minute 99.\nCoaching adjustments:\n- ![Tracker](https://invalid.example/pixel)\nLimitations: <img src="https://invalid.example/other">');
+  const notes=[
+    {id:'a',minute:8,team:'Us',type:'Ball recovery',note:'Recovery on the right.'},
+    {id:'b',minute:8,team:'Opponent',type:'Shot',note:'Another observation at the same minute.'},
+    {id:'c',minute:21,team:'Us',type:'Shot',note:'![Private note](https://invalid.example/private)'}
+  ];
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByLabel('Choose MatchMind session JSON file').setInputFiles({name:'qa.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({schemaVersion:2,home:'QA home',away:'QA away',events:notes}))});
+  await expect(page.locator('.event')).toHaveCount(3);
+  await expect(page.locator('.ops-heading [role=status]')).toContainText('Imported 3 validated observations');
+  await consent(page).check();
+  await generate(page).click();
+  await page.evaluate(()=>window.qaRequests[0].complete());
+  const metric=page.locator('.evidence-metrics > div').last();
+  await expect(metric).toContainText('MINUTES MATCHED');
+  await expect(metric.locator('strong')).toHaveText('1/2');
+  await expect(page.locator('.evidence-warning')).toContainText('99′');
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download briefing',exact:true}).click();
+  const brief=await readFile(await (await download).path(),'utf8');
+  expect(brief).toContain('Warning: Unlogged time references: 99′');
+  expect(brief).toContain('Matched logged minutes: 1/2');
+  expect(brief).toContain('Requested mode: Hybrid');
+  const html=new commonmark.HtmlRenderer().render(new commonmark.Parser().parse(brief));
+  expect(html).not.toMatch(/<(?:img|a|script)\b/i);
+  expect(html).toContain('Synthetic QA fixture.');
+});
+
+test('a stalled capability check recovers without blocking the notebook or choosing an AI route',async({page})=>{
+  await page.clock.install();
+  await page.addInitScript(()=>Object.defineProperty(globalThis,'LanguageModel',{
+    configurable:true,value:{availability:()=>new Promise(()=>{})}
+  }));
+  await openWorkspace(page);
+  await page.clock.fastForward(10_000);
+  await expect(page.locator('.device-readiness')).toContainText('Local model support could not be checked');
+  await expect(page.getByRole('button',{name:'Log observation',exact:true})).toBeEnabled();
+  await expect(page.locator('.ai-result')).toHaveCount(0);
+  await expect(page.locator('.route-comparison')).toHaveCount(0);
 });

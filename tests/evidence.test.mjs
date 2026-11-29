@@ -17,6 +17,8 @@ test('ignores list numbering and tactics unrelated to event timestamps',()=>{
 test('handles repeated references and does not claim semantic verification',()=>{
  const evidence=analyzeEvidence('minute 8, minute 8, at minute 33', [{minute:8},{minute:8},{minute:11}]);
  assert.equal(evidence.linkedEventCount,2);
+ assert.deepEqual(evidence.loggedMinutes,[8,11]);
+ assert.deepEqual(evidence.citedMinutes,[8]);
  assert.deepEqual(evidence.unloggedMinutes,[33]);
 });
 

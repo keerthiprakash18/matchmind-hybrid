@@ -15,6 +15,7 @@ export function analyzeEvidence(text, events) {
   const unlogged = [...referenced].filter(minute => !logged.has(minute)).sort((a,b)=>a-b);
   return {
     loggedEventCount: events.length,
+    loggedMinutes: [...logged].sort((a,b)=>a-b),
     linkedEventCount: events.filter(e => cited.includes(Number(e.minute))).length,
     citedMinutes: cited,
     unloggedMinutes: unlogged

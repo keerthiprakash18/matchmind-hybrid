@@ -105,3 +105,15 @@ Prioritize a genuine final-device demonstration and a short coach walkthrough ov
 The [official rules](https://firebasehybridaihackathon.devpost.com/rules) require a public open-source project with working Firebase AI Logic and a real demonstration video. The deadline is November 30, 2026 at 2:00pm PST, or December 1 at 03:30 IST. No entry or submission setting was changed.
 
 The candidate is ready for engineering review when its PR gates pass. An unconditional production or competition sign-off would be premature until the hardware and submission conditions above are satisfied.
+
+## Additional competition hardening
+
+A follow-up challenge identified three further issues and strengthens the candidate without changing the Firebase model or routing policy:
+
+- **Markdown export boundary:** React escaping did not carry into a downloaded briefing. Notes or model output could become images, links or raw HTML in a Markdown viewer. The export now emits the same structured report using escaped text and a narrow emphasis format. The CommonMark reference parser is a test-only dependency. A controlled synthetic payload produced one raw-HTML, one link and one image node before the fix, and none after. This is an export-format result, not a claim about all third-party viewers.
+- **Portable evidence and honest coverage:** downloaded reports now retain the requested route, actual SDK source, observed duration and timestamp warnings when generation exists. The main receipt counts distinct matched minutes; notes sharing a minute cannot inflate that count. The history describes notes at cited minutes rather than treating them as semantically verified citations. No request time or route is invented for an ungenerated brief.
+- **Stalled capability checks:** the installed Chrome 158.0.8127.38 exposed the native LanguageModel API, but default, English text and English multimodal availability checks each exceeded a five-second observation window in a fresh isolated profile. The app now bounds this advisory check and reports that support could not be checked, while leaving notebook use and explicit AI mode selection available. No model was created or downloaded by the probe; no successful Nano inference is claimed.
+
+The new CommonMark security/provenance tests bring the unit suite to 49 cases. Browser regressions cover the portable receipt and an unresponsive capability API. Final totals and CI are recorded on the current PR head; the earlier verification rows above retain their commit scope.
+
+[The competition demonstration guide](COMPETITION_DEMO_GUIDE.md) supplies a concrete sub-three-minute recording sequence and a genuine feedback exercise. It connects the coaching workflow to primary FA/IFAB guidance without inventing coach interviews, adoption, outcomes or scores. A real final-device/video demonstration still requires the owner's participation and an approved production release.
